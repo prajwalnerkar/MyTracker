@@ -17,7 +17,7 @@ on:
         required: true
       minutes:
         description: How long to hold the stream open
-        default: "30"
+        default: '30'
       device:
         description: Simulator device name
         default: iPhone 17 Pro
@@ -29,62 +29,67 @@ on:
         default: expo
       project_dir:
         description: Selected app directory relative to the repository root
-        default: "."
+        default: '.'
       dev:
         description: Build a Debug app for local Metro development (build mode only)
-        default: "false"
+        default: 'false'
       dev_url:
         description: Expo dev-client link or HTTPS Metro tunnel URL for React Native CLI (build mode only)
-        default: ""
+        default: ''
       app_url:
         description: URL of a prebuilt simulator .app archive (mode:app)
-        default: ""
+        default: ''
       app_release_asset:
         description: >-
           Asset name on this repo's `native-sim-build` release to install
           (mode:app). Fetched with the job's own GITHUB_TOKEN, so a private repo
           needs no extra credentials and nothing is publicly downloadable.
-        default: ""
+        default: ''
       transport:
         description: >-
           http (default) or webrtc. webrtc needs a TURN relay, which is a paid,
           per-GB service, and measured no better than http here — opt in only.
         default: http
       codec:
-        description: HTTP stream codec. h264 serves /stream.avcc, which emits nothing on
+        description:
+          HTTP stream codec. h264 serves /stream.avcc, which emits nothing on
           GitHub runners; mjpeg is what actually streams.
         default: mjpeg
       max_dimension:
-        description: Cap the captured width/height in pixels; 0 keeps native resolution.
+        description:
+          Cap the captured width/height in pixels; 0 keeps native resolution.
           640 was measurably snappier but visibly soft on a retina display, where the
           preview is drawn at ~2x CSS pixels. 900 keeps it sharp.
-        default: "900"
+        default: '900'
       video_fps:
-        description: MJPEG frame rate. serve-sim defaults to 60, which over a tunnel
+        description:
+          MJPEG frame rate. serve-sim defaults to 60, which over a tunnel
           stutters more than a reliably delivered 30 and doubles encode CPU.
-        default: "30"
+        default: '30'
       video_quality:
-        description: MJPEG quality 0.05-1. Lower means fewer bytes per frame, but it shows
+        description:
+          MJPEG quality 0.05-1. Lower means fewer bytes per frame, but it shows
           as compression artefacts rather than softness — reduce fps or dimension first.
-        default: "0.7"
+        default: '0.7'
       export_app:
         description: Upload the built .app as an artifact so it can be downloaded
-        default: "false"
+        default: 'false'
       agent_device:
         description: >-
           Also run an agent-device proxy beside the simulator, reachable at
           <url>/agent-device, so a coding agent on your machine can drive the app.
-        default: "false"
+        default: 'false'
       agent_device_version:
-        description: agent-device version to install. Pin it — the client and the
+        description:
+          agent-device version to install. Pin it — the client and the
           proxied daemon should match.
         default: 0.20.1
       scheme:
         description: Xcode scheme (defaults to the generated workspace name)
-        default: ""
+        default: ''
       cache:
         description: Reuse a fingerprint-matched .app instead of rebuilding natively
-        default: "true"
+        default: 'true'
       runner:
         description: Runner label (must be arm64 — serve-sim ships arm64-only binaries)
         default: macos-26
@@ -105,9 +110,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       STATUS_CONTEXT: native-sim/${{ inputs.session }}
-      GATE_PORT: "3199"
-      PREVIEW_PORT: "3200"
-      AGENT_PORT: "4310"
+      GATE_PORT: '3199'
+      PREVIEW_PORT: '3200'
+      AGENT_PORT: '4310'
       BUILD_CONFIGURATION: ${{ (inputs.dev == 'true' || inputs.dev_url != '') && 'Debug' || 'Release' }}
 
     steps:
@@ -124,9 +129,9 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@v4
-  with:
-    node-version: 22
+             - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - name: Cache npm + CocoaPods
         uses: actions/cache@v4
@@ -647,16 +652,16 @@ jobs:
           # as activity. 0 means "run until killed", which is right for native-sim:
           # the hold loop *is* the session and the VM is destroyed with it, so
           # there is nothing to leak by staying up.
-          AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: "0"
-          AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: "0"
+          AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0'
+          AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: '0'
           # A second, independent timer: the *device lease* taken by `open`
           # expires after five minutes without commands, and every later command
           # then fails UNAUTHORIZED ("Lease does not match session owner"). That
           # default protects a shared Mac from an agent that wandered off; here
           # the device is single-tenant and dies with the VM, so hold the lease
           # for the job cap instead. Max must move too, or it clamps the default.
-          AGENT_DEVICE_LEASE_TTL_MS: "21600000"
-          AGENT_DEVICE_LEASE_MAX_TTL_MS: "21600000"
+          AGENT_DEVICE_LEASE_TTL_MS: '21600000'
+          AGENT_DEVICE_LEASE_MAX_TTL_MS: '21600000'
         run: |
           set -euo pipefail
           # `proxy` serves the daemon HTTP contract under /agent-device/*, which
@@ -696,10 +701,10 @@ jobs:
         env:
           AGENT_ENABLED: ${{ inputs.agent_device }}
           GATE_TOKEN: ${{ inputs.gate_token }}
-          AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: "0"
-          AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: "0"
-          AGENT_DEVICE_LEASE_TTL_MS: "21600000"
-          AGENT_DEVICE_LEASE_MAX_TTL_MS: "21600000"
+          AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0'
+          AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: '0'
+          AGENT_DEVICE_LEASE_TTL_MS: '21600000'
+          AGENT_DEVICE_LEASE_MAX_TTL_MS: '21600000'
         run: |
           set -uo pipefail
           MINUTES=${{ inputs.minutes }}
