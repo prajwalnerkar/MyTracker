@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "734379330532",
+    "project_id": "mytracker-4748a",
+    "storage_bucket": "mytracker-4748a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:734379330532:android:ad7799116d4aeb266615f1",
+        "android_client_info": {
+          "package_name": "com.mytracker"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCEdjcRXyXX1eLkUhtLvPPmXvebp23Uqn4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
