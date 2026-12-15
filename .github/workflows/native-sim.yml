@@ -26,7 +26,7 @@ on:
         default: build
       framework:
         description: Expo or plain React Native CLI project
-        default: expo
+        default: react-native
       project_dir:
         description: Selected app directory relative to the repository root
         default: '.'
@@ -105,7 +105,6 @@ concurrency:
 jobs:
   stream:
     runs-on: ${{ inputs.runner }}
-    # GitHub caps hosted jobs at 6h; the hold step ends the session earlier.
     timeout-minutes: 360
     env:
       GH_TOKEN: ${{ github.token }}
@@ -156,7 +155,6 @@ jobs:
             corepack enable && pnpm install --frozen-lockfile
           elif [ -f yarn.lock ]; then
             corepack enable
-            # --immutable is Yarn 2+; Yarn 1 wants --frozen-lockfile.
             yarn install --immutable || yarn install --frozen-lockfile
           elif [ -f package-lock.json ]; then
             npm ci
@@ -171,8 +169,6 @@ jobs:
         working-directory: ${{ inputs.project_dir }}
         run: |
           set -euo pipefail
-          # @expo/fingerprint works for Expo and plain React Native projects.
-          # It hashes native build inputs while ignoring application JS.
           HASH=$(npx --yes @expo/fingerprint fingerprint:generate --platform ios \
             | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).hash)')
           echo "hash=$HASH" >> "$GITHUB_OUTPUT"
@@ -224,9 +220,6 @@ jobs:
           STUN_URL: ${{ secrets.NATIVE_SIM_STUN_URL }}
         run: |
           set -euo pipefail
-          # MJPEG re-sends a whole JPEG per frame; h264 encodes only what changed,
-          # which is the difference between a choppy and a smooth tunnel stream.
-          # max-dimension cuts pixels quadratically, saving encode CPU and bytes.
           ARGS=(
             --quiet
             --allow-any-host-when-insecure
@@ -236,8 +229,6 @@ jobs:
           )
 
           if [ '${{ inputs.transport }}' = 'webrtc' ] && [ -n "$TURN_KEY_ID" ]; then
-            # Cloudflare Realtime mints short-lived TURN credentials, so nothing
-            # long-lived is stored and a leak expires on its own.
             echo "Minting TURN credentials from Cloudflare Realtime"
             RESP=$(curl -fsS --retry 2 \
               "https://rtc.live.cloudflare.com/v1/turn/keys/$TURN_KEY_ID/credentials/generate-ice-servers" \
@@ -245,8 +236,6 @@ jobs:
               -H 'Content-Type: application/json' \
               --data '{"ttl": 7200}')
 
-            # iceServers is an ARRAY: entries without a username are STUN, the
-            # entry carrying username/credential holds the TURN urls.
             parse() {
               printf '%s' "$RESP" | node -e '
                 let s = "";
@@ -270,26 +259,19 @@ jobs:
             TURN_CREDENTIAL=$(parse credential)
             STUN_URL=$(parse stun)
 
-            # Mask before anything else can echo them.
             echo "::add-mask::$TURN_CREDENTIAL"
             echo "::add-mask::$TURN_USERNAME"
             [ -n "$TURN_URL" ] || { echo "::error::Realtime returned no TURN urls"; exit 1; }
-            echo "TURN ready: $(printf '%s' "$TURN_URL" | tr ',' '\n' | wc -l | tr -d ' ') relay url(s), $(printf '%s' "$STUN_URL" | tr ',' '\n' | wc -l | tr -d ' ') stun"
+            echo "TURN ready"
           fi
 
           if [ '${{ inputs.transport }}' = 'webrtc' ]; then
-            # WebRTC adapts bitrate under congestion instead of dropping frames,
-            # but a quick tunnel carries no UDP, so TURN is mandatory - STUN alone
-            # cannot traverse it. Credentials come from repo secrets, never from
-            # workflow inputs, which are visible to anyone who can read the repo.
             [ -n "$TURN_URL" ] || { echo "::error::transport webrtc needs NATIVE_SIM_TURN_URL"; exit 1; }
             ARGS+=(--transport webrtc --webrtc-codec h264 --turn-url "$TURN_URL")
-            [ -n "$TURN_USERNAME" ]   && ARGS+=(--turn-username "$TURN_USERNAME")
+            [ -n "$TURN_USERNAME" ] && ARGS+=(--turn-username "$TURN_USERNAME")
             [ -n "$TURN_CREDENTIAL" ] && ARGS+=(--turn-credential "$TURN_CREDENTIAL")
-            [ -n "$STUN_URL" ]        && ARGS+=(--stun-url "$STUN_URL")
+            [ -n "$STUN_URL" ] && ARGS+=(--stun-url "$STUN_URL")
           else
-            # These target MJPEG explicitly: --video-fps only sets h264Fps, and the
-            # h264/AVCC path emits no data on GitHub's macOS runners.
             ARGS+=(
               --codec '${{ inputs.codec }}'
               --mjpeg-fps '${{ inputs.video_fps }}'
@@ -297,13 +279,10 @@ jobs:
             )
           fi
 
-          # Do not use --detach here: serve-sim's detached child doesn't inherit
-          # --allow-any-host-when-insecure, so its preview rejects the tunnel Host.
           nohup npx --yes @expo/serve-sim@latest "${ARGS[@]}" > serve-sim.json 2> serve-sim.log &
           SERVE_SIM_PID=$!
           disown "$SERVE_SIM_PID"
 
-          # /readyz blocks until the simulator and the native capture session are up.
           for _ in $(seq 1 90); do
             if curl -fsS "http://127.0.0.1:$PREVIEW_PORT/readyz" >/dev/null 2>&1; then
               echo "serve-sim ready"
@@ -321,15 +300,9 @@ jobs:
         timeout-minutes: 5
         env:
           NATIVE_SIM_GATE_TOKEN: ${{ inputs.gate_token }}
-          # Empty disables the /agent-device route outright, so a session started
-          # without --agent exposes no control surface beyond the stream.
           NATIVE_SIM_AGENT_PORT: ${{ inputs.agent_device == 'true' && '4310' || '' }}
         run: |
           set -euo pipefail
-          # serve-sim has no auth of its own, so nothing but this gate stands
-          # between a leaked tunnel URL and full control of the simulator.
-          # The gate starts before the agent-device proxy does; until that comes
-          # up, /agent-device/* simply 502s.
           NATIVE_SIM_TARGET_PORT="$PREVIEW_PORT" NATIVE_SIM_GATE_PORT="$GATE_PORT" \
             nohup node .github/native-sim/gate.cjs > gate.log 2>&1 &
           disown
@@ -337,58 +310,8 @@ jobs:
             curl -fsS -o /dev/null "http://127.0.0.1:$GATE_PORT/__native-sim/healthz" && exit 0
             sleep 1
           done
-          cat gate.log; exit 1
-
-      - name: Open tunnel and publish URL
-        timeout-minutes: 10
-        id: tunnel
-        env:
-          GATE_TOKEN: ${{ inputs.gate_token }}
-        run: |
-          set -euo pipefail
-          # GitHub Releases downloads on the macOS runners occasionally die
-          # mid-transfer (curl exit 56). That must not scrap the whole
-          # sometimes-hours-long build, so retry transient AND hard failures.
-          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o cloudflared.tgz \
-            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz
-          tar -xzf cloudflared.tgz
-          chmod +x cloudflared
-
-          nohup ./cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$GATE_PORT" \
-            --logfile cloudflared.log > /dev/null 2>&1 &
-          disown
-
-          TUNNEL=""
-          for _ in $(seq 1 60); do
-            TUNNEL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' cloudflared.log 2>/dev/null | head -1 || true)
-            [ -n "$TUNNEL" ] && break
-            sleep 2
-          done
-          [ -n "$TUNNEL" ] || { echo "cloudflared never reported a URL"; tail -50 cloudflared.log; exit 1; }
-
-          URL="$TUNNEL/?k=$GATE_TOKEN"
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
-
-          # Commit statuses are world-readable on a public repo, so publish the
-          # bare tunnel URL only. The CLI generated the access key and appends it
-          # locally; putting it here would hand anyone a working link.
-
-          # A commit status is the one channel the local CLI can read live.
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
-            -f state=success \
-            -f "context=$STATUS_CONTEXT" \
-            -f "target_url=$TUNNEL" \
-            -f "description=simulator live; app still building"
-
-          echo "::notice title=native-sim::$TUNNEL (append the access key the CLI printed)"
-          {
-            echo "## 📱 native-sim"
-            echo
-            echo "Simulator live for ${{ inputs.minutes }} minutes at \`$TUNNEL\`."
-            echo
-            echo "The access key is deliberately not published here — use the full"
-            echo "URL the CLI printed. Anyone holding it can drive the simulator."
-          } >> "$GITHUB_STEP_SUMMARY"
+          cat gate.log
+          exit 1
 
       - name: Build app
         timeout-minutes: 60
@@ -400,11 +323,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ '${{ inputs.framework }}' = 'expo' ]; then
-            # Preserve Expo's generated native project and build flow.
             npx expo prebuild --platform ios --no-install
             npx pod-install ios
           else
-            # Build the checked-in React Native CLI iOS project without Expo.
             npx pod-install ios
           fi
 
@@ -429,7 +350,6 @@ jobs:
           APP=$(find "build/ios/Build/Products/$BUILD_CONFIGURATION-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)
           [ -n "$APP" ] || { echo "No .app produced"; exit 1; }
 
-          # Park the bundle where the cache (and the install step) expect it.
           rm -rf build/native-sim-app
           mkdir -p build/native-sim-app
           cp -R "$APP" build/native-sim-app/
@@ -448,8 +368,6 @@ jobs:
           set -euo pipefail
           APP=$(find build/native-sim-app -maxdepth 1 -name '*.app' | head -1)
           [ -n "$APP" ] || { echo "::error::nothing to export"; exit 1; }
-          # Tar it: upload-artifact zips its input, and a zipped .app directory
-          # loses the executable bits simctl needs.
           tar -C build/native-sim-app -czf "build/$(basename "$APP").tar.gz" "$(basename "$APP")"
           ls -lh build/*.tar.gz
 
@@ -476,8 +394,6 @@ jobs:
           [ -n "$APP" ] || { echo "No .app to install"; exit 1; }
 
           if [ "$CACHE_HIT" = "true" ] && [ "$BUILD_CONFIGURATION" = "Release" ]; then
-            # The fingerprint ignores app JS, so a reused binary carries a stale
-            # bundle. Re-embed current JS rather than rebuilding natively.
             echo "Reused cached native build; refreshing the JS bundle"
             if [ '${{ inputs.framework }}' = 'expo' ]; then
               npx expo export:embed \
@@ -498,8 +414,6 @@ jobs:
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           xcrun simctl install "$UDID" "$APP"
           if [ '${{ inputs.framework }}' = 'react-native' ] && [ -n "$DEV_URL" ]; then
-            # The RN CLI app requests Metro at localhost:8081. Bridge that
-            # simulator port to the developer's public HTTPS Metro tunnel.
             brew install caddy
             nohup caddy reverse-proxy --from :8081 --to "$DEV_URL" > caddy.log 2>&1 &
             disown
@@ -543,14 +457,6 @@ jobs:
           mkdir -p build/prebuilt && cd build/prebuilt
 
           if [ -n "$APP_RELEASE_ASSET" ]; then
-            # Hosted on this repo's own release. The job token is already scoped
-            # here, so a private repo costs no extra credential.
-            #
-            # This job runs with `contents: read`, and GitHub only returns draft
-            # releases to callers with push access — so a draft `native-sim-build`
-            # release 404s here no matter how healthy the upload looked. native-sim
-            # publishes the release for that reason; say so plainly if one is still
-            # a draft, rather than dying on a bare "release not found".
             echo "Downloading $APP_RELEASE_ASSET from release $APP_RELEASE_TAG"
             if ! gh release download "$APP_RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
@@ -570,7 +476,6 @@ jobs:
           fi
           file download.bin
 
-          # EAS simulator builds ship as .tar.gz; some tooling emits .zip.
           case "$(file -b --mime-type download.bin)" in
             application/gzip|application/x-gzip) tar -xzf download.bin ;;
             application/zip)                     unzip -q download.bin ;;
@@ -580,7 +485,6 @@ jobs:
           APP=$(find . -maxdepth 3 -type d -name '*.app' | head -1)
           [ -n "$APP" ] || { echo "::error::no .app found in the archive"; exit 1; }
 
-          # A device .ipa cannot run on a simulator; catch that early with a clear message.
           if [ ! -f "$APP/Info.plist" ]; then
             echo "::error::$APP has no Info.plist — is this a simulator build?"; exit 1
           fi
@@ -600,8 +504,6 @@ jobs:
         if: inputs.mode == 'go'
         run: |
           set -euo pipefail
-          # `expo start --ios` targets the already-booted simulator and installs
-          # Expo Go itself. Metro stays local to the runner.
           CI=1 nohup npx expo start --ios > expo-start.log 2>&1 &
           disown
           for _ in $(seq 1 60); do
@@ -609,6 +511,51 @@ jobs:
             sleep 2
           done
           tail -20 expo-start.log || true
+
+      # Tunnel starts AFTER the app build and installation.
+      - name: Open tunnel and publish URL
+        timeout-minutes: 10
+        id: tunnel
+        env:
+          GATE_TOKEN: ${{ inputs.gate_token }}
+        run: |
+          set -euo pipefail
+
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o cloudflared.tgz \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz
+          tar -xzf cloudflared.tgz
+          chmod +x cloudflared
+
+          nohup ./cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$GATE_PORT" \
+            --logfile cloudflared.log > /dev/null 2>&1 &
+          disown
+
+          TUNNEL=""
+          for _ in $(seq 1 60); do
+            TUNNEL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' cloudflared.log 2>/dev/null | head -1 || true)
+            [ -n "$TUNNEL" ] && break
+            sleep 2
+          done
+          [ -n "$TUNNEL" ] || { echo "cloudflared never reported a URL"; tail -50 cloudflared.log; exit 1; }
+
+          URL="$TUNNEL/?k=$GATE_TOKEN"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success \
+            -f "context=$STATUS_CONTEXT" \
+            -f "target_url=$TUNNEL" \
+            -f "description=simulator live; app still building"
+
+          echo "::notice title=native-sim::$TUNNEL (append the access key the CLI printed)"
+          {
+            echo "## 📱 native-sim"
+            echo
+            echo "Simulator live for ${{ inputs.minutes }} minutes at \`$TUNNEL\`."
+            echo
+            echo "The access key is deliberately not published here — use the full"
+            echo "URL the CLI printed. Anyone holding it can drive the simulator."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report app installed
         if: inputs.mode == 'build' || inputs.mode == 'app'
@@ -626,8 +573,6 @@ jobs:
           set -euo pipefail
           npm install -g "agent-device@${{ inputs.agent_device_version }}"
           agent-device --version
-          # The runner cache key has to pin the Xcode version too: an XCTest
-          # runner built against a different Xcode is not reusable.
           echo "xcode=$(xcodebuild -version | head -1 | tr ' ' '-')" >> "$GITHUB_OUTPUT"
 
       - name: Cache agent-device XCTest runner
@@ -635,9 +580,6 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.agent-device/apple-runner/derived
-          # Exact key, no restore-keys: agent-device documents that broad
-          # fallbacks hand back a runner built for another toolchain, which is
-          # worse than building one from scratch.
           key: agent-device-runner-${{ runner.os }}-${{ inputs.agent_device_version }}-${{ steps.ad.outputs.xcode }}
 
       - name: Start agent-device proxy
@@ -645,29 +587,12 @@ jobs:
         timeout-minutes: 15
         env:
           GATE_TOKEN: ${{ inputs.gate_token }}
-          # Both default to 300000ms, so the daemon and the XCTest runner are
-          # reaped five minutes after the last command — measured here as a
-          # session that was healthy at 13:32:36 and gone by 13:37:44, before
-          # the agent ever issued its first command. Health probes do not count
-          # as activity. 0 means "run until killed", which is right for native-sim:
-          # the hold loop *is* the session and the VM is destroyed with it, so
-          # there is nothing to leak by staying up.
           AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0'
           AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: '0'
-          # A second, independent timer: the *device lease* taken by `open`
-          # expires after five minutes without commands, and every later command
-          # then fails UNAUTHORIZED ("Lease does not match session owner"). That
-          # default protects a shared Mac from an agent that wandered off; here
-          # the device is single-tenant and dies with the VM, so hold the lease
-          # for the job cap instead. Max must move too, or it clamps the default.
           AGENT_DEVICE_LEASE_TTL_MS: '21600000'
           AGENT_DEVICE_LEASE_MAX_TTL_MS: '21600000'
         run: |
           set -euo pipefail
-          # `proxy` serves the daemon HTTP contract under /agent-device/*, which
-          # is the base path `connect proxy` expects behind a shared origin — so
-          # it rides the tunnel that is already open instead of needing its own.
-          # It reuses the gate token: one secret covers both stream and control.
           nohup agent-device proxy --host 127.0.0.1 --port "$AGENT_PORT" \
             --daemon-auth-token "$GATE_TOKEN" > agent-device-proxy.log 2>&1 &
           disown
@@ -680,16 +605,6 @@ jobs:
             || { echo "::error::agent-device proxy never became healthy"; cat agent-device-proxy.log; exit 1; }
           echo "agent-device proxy listening on 127.0.0.1:$AGENT_PORT"
 
-          # Apple CI wants the XCTest runner built before the first interaction,
-          # or the agent's opening snapshot pays several minutes of setup. Run it
-          # against the daemon the proxy already started (`proxy` starts *or
-          # reuses* one) so no second daemon holds a competing runner lease.
-          # 240000 was too tight: a cold build measured 3m40s on one runner and
-          # blew past 4 minutes on the next. On timeout agent-device kills the
-          # xcodebuild it started, and that takes the daemon down with it — so a
-          # tight timeout does not degrade gracefully, it removes the whole
-          # agent surface. Give a cold build real room; a cache hit returns in
-          # seconds regardless.
           if agent-device prepare ios-runner --platform ios --timeout 900000; then
             echo "XCTest runner ready"
           else
@@ -718,18 +633,7 @@ jobs:
               echo "::error::serve-sim stopped responding"
               exit 1
             fi
-            # A dead agent proxy is not worth tearing down a working stream for,
-            # but it should not fail silently either — the agent would just see
-            # its next command hang. Warn once and keep streaming.
-            # The proxy answers 200 with {"ok":false} when its daemon is gone, so
-            # the body has to be inspected — `curl -f` alone reports that as
-            # success and the agent surface dies silently.
-            #
-            # The daemon has died for two unrelated reasons already (idle reap,
-            # and a killed xcodebuild taking it down), so rather than enumerate
-            # causes, supervise it: whenever it is not healthy, restart it. The
-            # session outlives any single daemon that way. Rate-limited to one
-            # attempt a minute so a permanently broken daemon does not spin.
+
             if [ "$AGENT_ENABLED" = "true" ] \
                && ! curl -fsS -m 10 "http://127.0.0.1:$AGENT_PORT/health" 2>/dev/null \
                   | grep -q '"ok":true'; then
