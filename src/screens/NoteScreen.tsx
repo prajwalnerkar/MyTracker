@@ -9,6 +9,8 @@ import {
   Modal,
   Alert,
   ScrollView,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -17,6 +19,16 @@ import FontAwesome from 'react-native-vector-icons/FontAwesome';
 import GlobalHeader from '../components/GlobalHeader';
 import { RootStackParamList } from '../../App';
 import { useNoteStore, type Note } from '../store/noteStore';
+
+const formatNoteDate = (value: unknown): string => {
+  if (!value) return '';
+  const date =
+    typeof (value as { toDate?: () => Date })?.toDate === 'function'
+      ? (value as { toDate: () => Date }).toDate()
+      : new Date(value as string | number | Date);
+
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString();
+};
 
 export default function NoteScreen() {
   const navigation =
@@ -180,9 +192,7 @@ export default function NoteScreen() {
       <View style={styles.dateContainer}>
         <FontAwesome name="calendar" size={12} color="#888888" />
 
-        <Text style={styles.noteDate}>
-          {new Date(item.createdAt).toLocaleDateString()}
-        </Text>
+        <Text style={styles.noteDate}>{formatNoteDate(item.createdAt)}</Text>
       </View>
     </TouchableOpacity>
   );
@@ -208,7 +218,10 @@ export default function NoteScreen() {
           />
 
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
+            <TouchableOpacity
+              onPress={() => setSearch('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
               <FontAwesome name="times-circle" size={17} color="#888888" />
             </TouchableOpacity>
           )}
@@ -297,7 +310,10 @@ export default function NoteScreen() {
         animationType="slide"
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
@@ -372,7 +388,7 @@ export default function NoteScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Note Details Modal */}
@@ -414,7 +430,7 @@ export default function NoteScreen() {
                     <FontAwesome name="calendar" size={13} color="#888888" />
 
                     <Text style={styles.noteDate}>
-                      {new Date(selectedNote.createdAt).toLocaleDateString()}
+                      {formatNoteDate(selectedNote.createdAt)}
                     </Text>
                   </View>
 

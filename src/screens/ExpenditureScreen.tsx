@@ -8,6 +8,9 @@ import {
   Modal,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -59,8 +62,10 @@ export default function ExpenditureScreen() {
     { name: 'Other', icon: 'ellipsis-h' },
   ];
 
+  const safeExpenses = expenses ?? [];
+
   // Budget calculations
-  const spentAmount = expenses.reduce(
+  const spentAmount = safeExpenses.reduce(
     (total, expense) => total + expense.amount,
     0,
   );
@@ -106,7 +111,12 @@ export default function ExpenditureScreen() {
 
   // Save expense
   const handleSaveExpense = async () => {
-    if (!expenseAmount.trim() || Number(expenseAmount) <= 0) {
+    const parsedAmount = Number(expenseAmount);
+    if (
+      !expenseAmount.trim() ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0
+    ) {
       return;
     }
 
@@ -116,7 +126,7 @@ export default function ExpenditureScreen() {
 
     try {
       const expenseData = {
-        amount: Number(expenseAmount),
+        amount: parsedAmount,
         category: expenseCategory,
         description: expenseDescription,
         date: new Date().toLocaleDateString('en-US', {
@@ -219,6 +229,7 @@ export default function ExpenditureScreen() {
                 value={budgetInput}
                 onChangeText={setBudgetInput}
                 keyboardType="numeric"
+                returnKeyType="done"
                 placeholder="Enter budget"
                 placeholderTextColor="#777777"
               />
@@ -247,11 +258,11 @@ export default function ExpenditureScreen() {
       <View style={styles.expenseListContainer}>
         <View style={styles.expenseHeader}>
           <Text style={styles.expenseHeading}>Recent Expenses</Text>
-          <Text style={styles.expenseCount}>{expenses.length} entries</Text>
+          <Text style={styles.expenseCount}>{safeExpenses.length} entries</Text>
         </View>
 
         <FlatList
-          data={expenses}
+          data={safeExpenses}
           keyExtractor={item => item.id}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.expenseListContent}
@@ -294,6 +305,7 @@ export default function ExpenditureScreen() {
                 <TouchableOpacity
                   style={styles.expenseAction}
                   onPress={() => handleEditExpense(expense)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                   <FontAwesome name="pencil" size={17} color="#2563EB" />
                 </TouchableOpacity>
@@ -301,6 +313,7 @@ export default function ExpenditureScreen() {
                 <TouchableOpacity
                   style={styles.expenseAction}
                   onPress={() => handleDeleteExpense(expense.id)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
                   <FontAwesome name="trash" size={17} color="#DC2626" />
                 </TouchableOpacity>
@@ -327,85 +340,96 @@ export default function ExpenditureScreen() {
         animationType="slide"
         onRequestClose={handleCloseExpenseModal}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalContainer}>
-            <Text style={styles.modalTitle}>
-              {editingExpenseId ? 'Edit Expense' : 'Add Expense'}
-            </Text>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={styles.modalTitle}>
+                {editingExpenseId ? 'Edit Expense' : 'Add Expense'}
+              </Text>
 
-            <Text style={styles.inputLabel}>Amount</Text>
+              <Text style={styles.inputLabel}>Amount</Text>
 
-            <TextInput
-              style={styles.input}
-              placeholder="Enter amount"
-              placeholderTextColor="#888"
-              keyboardType="numeric"
-              value={expenseAmount}
-              onChangeText={setExpenseAmount}
-            />
+              <TextInput
+                style={styles.input}
+                placeholder="Enter amount"
+                placeholderTextColor="#888"
+                keyboardType="numeric"
+                returnKeyType="done"
+                value={expenseAmount}
+                onChangeText={setExpenseAmount}
+              />
 
-            <Text style={styles.inputLabel}>Category</Text>
+              <Text style={styles.inputLabel}>Category</Text>
 
-            <View style={styles.categoryContainer}>
-              {categories.map(category => (
-                <TouchableOpacity
-                  key={category.name}
-                  style={[
-                    styles.categoryButton,
-                    expenseCategory === category.name &&
-                      styles.selectedCategory,
-                  ]}
-                  onPress={() => setExpenseCategory(category.name)}
-                >
-                  <FontAwesome
-                    name={category.icon}
-                    size={14}
-                    color={
-                      expenseCategory === category.name ? '#03791C' : '#555555'
-                    }
-                  />
-
-                  <Text
+              <View style={styles.categoryContainer}>
+                {categories.map(category => (
+                  <TouchableOpacity
+                    key={category.name}
                     style={[
-                      styles.categoryText,
+                      styles.categoryButton,
                       expenseCategory === category.name &&
-                        styles.selectedCategoryText,
+                        styles.selectedCategory,
                     ]}
+                    onPress={() => setExpenseCategory(category.name)}
                   >
-                    {category.name}
-                  </Text>
+                    <FontAwesome
+                      name={category.icon}
+                      size={14}
+                      color={
+                        expenseCategory === category.name
+                          ? '#03791C'
+                          : '#555555'
+                      }
+                    />
+
+                    <Text
+                      style={[
+                        styles.categoryText,
+                        expenseCategory === category.name &&
+                          styles.selectedCategoryText,
+                      ]}
+                    >
+                      {category.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.inputLabel}>Description</Text>
+
+              <TextInput
+                style={[styles.input, styles.descriptionInput]}
+                placeholder="Enter description"
+                placeholderTextColor="#888"
+                multiline
+                value={expenseDescription}
+                onChangeText={setExpenseDescription}
+              />
+
+              <View style={styles.modalButtonRow}>
+                <TouchableOpacity
+                  style={styles.saveButton}
+                  onPress={handleSaveExpense}
+                >
+                  <Text style={styles.saveButtonText}>Save</Text>
                 </TouchableOpacity>
-              ))}
-            </View>
 
-            <Text style={styles.inputLabel}>Description</Text>
-
-            <TextInput
-              style={[styles.input, styles.descriptionInput]}
-              placeholder="Enter description"
-              placeholderTextColor="#888"
-              multiline
-              value={expenseDescription}
-              onChangeText={setExpenseDescription}
-            />
-
-            <View style={styles.modalButtonRow}>
-              <TouchableOpacity
-                style={styles.saveButton}
-                onPress={handleSaveExpense}
-              >
-                <Text style={styles.saveButtonText}>Save</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={handleCloseExpenseModal}
-              >
-                <Text style={styles.cancelText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
+                <TouchableOpacity
+                  style={styles.cancelButton}
+                  onPress={handleCloseExpenseModal}
+                >
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

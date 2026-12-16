@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-
 import {
   View,
   Text,
@@ -9,11 +8,15 @@ import {
   Modal,
   FlatList,
   Alert,
+  Platform,
+  KeyboardAvoidingView,
   ScrollView,
 } from 'react-native';
 
 import Slider from '@react-native-community/slider';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import DateTimePicker, {
+  DateTimePickerEvent,
+} from '@react-native-community/datetimepicker';
 import FontAwesome from 'react-native-vector-icons/FontAwesome';
 
 import { useNavigation } from '@react-navigation/native';
@@ -29,7 +32,7 @@ type FilterType = 'All' | 'Active' | 'Done';
 
 const TaskScreen = () => {
   const navigation =
-    useNavigation<NativeStackNavigationProp<RootStackParamList>>(); //  store
+    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const tasks = useTaskStore(state => state.tasks);
   const loadTasks = useTaskStore(state => state.loadTasks);
   const addTask = useTaskStore(state => state.addTask);
@@ -49,7 +52,6 @@ const TaskScreen = () => {
   const [taskTitle, setTaskTitle] = useState('');
   const [priority, setPriority] = useState<Priority | null>(null);
   const [dueDate, setDueDate] = useState<Date | null>(null);
-
   const [dueDateOption, setDueDateOption] = useState<DueDateShortcut | null>(
     null,
   );
@@ -59,7 +61,6 @@ const TaskScreen = () => {
 
   const [activeFilter, setActiveFilter] = useState<FilterType>('All');
 
-  // Load tasks
   useEffect(() => {
     loadTasks().catch(error => {
       console.error('Task loading failed:', error);
@@ -67,17 +68,14 @@ const TaskScreen = () => {
     });
   }, [loadTasks]);
 
-  // Selected task
   const selectedTask = tasks.find(task => task.id === selectedTaskId);
 
-  // Filter tasks
   const filteredTasks = tasks.filter(task => {
     if (activeFilter === 'Active') return !task.completed;
     if (activeFilter === 'Done') return task.completed;
     return true;
   });
 
-  // Progress colors
   const getProgressColor = (value: number) => {
     if (value === 0) return '#9CA3AF';
     if (value < 50) return '#DC2626';
@@ -85,7 +83,6 @@ const TaskScreen = () => {
     return '#16A34A';
   };
 
-  // Priority colors
   const getPriorityColor = (value: Priority) => {
     switch (value) {
       case 'Low':
@@ -97,7 +94,6 @@ const TaskScreen = () => {
     }
   };
 
-  // Date formatting
   const formatDate = (date: Date) =>
     date.toLocaleDateString('en-IN', {
       day: '2-digit',
@@ -105,10 +101,14 @@ const TaskScreen = () => {
       year: 'numeric',
     });
 
-  // Shortcut dates
+  const getStartOfToday = () => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return today;
+  };
+
   const getShortcutDate = (option: 'Today' | 'Tomorrow' | 'This Week') => {
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
+    const date = getStartOfToday();
 
     if (option === 'Tomorrow') {
       date.setDate(date.getDate() + 1);
@@ -124,9 +124,33 @@ const TaskScreen = () => {
   const selectDueDate = (option: 'Today' | 'Tomorrow' | 'This Week') => {
     setDueDate(getShortcutDate(option));
     setDueDateOption(option);
+    setShowDatePicker(false);
   };
 
-  // Reset form
+  const handleDateChange = (
+    event: DateTimePickerEvent,
+    selectedDate?: Date,
+  ) => {
+    if (Platform.OS === 'android') {
+      setShowDatePicker(false);
+      if (event.type === 'set' && selectedDate) {
+        const normalizedDate = new Date(selectedDate);
+        normalizedDate.setHours(0, 0, 0, 0);
+        setDueDate(normalizedDate);
+        setDueDateOption('Custom');
+      }
+      return;
+    }
+
+    // iOS: keep picker open until user taps Done or picks a date
+    if (selectedDate) {
+      const normalizedDate = new Date(selectedDate);
+      normalizedDate.setHours(0, 0, 0, 0);
+      setDueDate(normalizedDate);
+      setDueDateOption('Custom');
+    }
+  };
+
   const resetForm = () => {
     setTaskTitle('');
     setPriority(null);
@@ -138,14 +162,12 @@ const TaskScreen = () => {
     setShowDatePicker(false);
   };
 
-  // Open add task
   const openAddTask = () => {
     resetForm();
     setDetailsVisible(false);
     setModalVisible(true);
   };
 
-  // Save API called only on button click
   const handleSaveTask = async () => {
     if (saving) return;
 
@@ -179,7 +201,6 @@ const TaskScreen = () => {
         Alert.alert('Success', 'Task updated successfully.');
       } else {
         await addTask(taskData);
-
         Alert.alert('Success', 'Task added successfully.');
       }
 
@@ -193,7 +214,6 @@ const TaskScreen = () => {
     }
   };
 
-  // Edit task
   const handleEditTask = (task: Task) => {
     setEditingTaskId(task.id);
     setTaskTitle(task.title);
@@ -201,14 +221,12 @@ const TaskScreen = () => {
     setDueDate(task.dueDate);
     setHasProgress(task.hasProgress);
     setProgress(task.progress);
-
     setDueDateOption(task.dueDate ? 'Custom' : null);
 
     setDetailsVisible(false);
     setModalVisible(true);
   };
 
-  // Delete task
   const handleDeleteTask = (id: string) => {
     Alert.alert('Delete Task', 'Are you sure you want to delete this task?', [
       {
@@ -232,7 +250,6 @@ const TaskScreen = () => {
     ]);
   };
 
-  // Filter buttons
   const renderFilters = () => {
     const filters: FilterType[] = ['All', 'Active', 'Done'];
 
@@ -268,7 +285,6 @@ const TaskScreen = () => {
     );
   };
 
-  // Task card
   const renderTask = ({ item }: { item: Task }) => {
     const color = getProgressColor(item.progress);
 
@@ -371,7 +387,6 @@ const TaskScreen = () => {
         }
       />
 
-      {/* New Task button */}
       <TouchableOpacity
         style={styles.addButton}
         onPress={openAddTask}
@@ -423,17 +438,14 @@ const TaskScreen = () => {
 
                 <View style={styles.detailStatus}>
                   <Text style={styles.detailLabel}>Status</Text>
-
                   <Text style={styles.detailText}>
                     {selectedTask.completed ? 'Completed' : 'Active'}
                   </Text>
                 </View>
 
-                {/* Read-only progress. Change it from Edit Task. */}
                 <View style={styles.detailProgress}>
                   <View style={styles.progressHeader}>
                     <Text style={styles.detailLabel}>Progress</Text>
-
                     <Text
                       style={[
                         styles.progressValue,
@@ -462,7 +474,6 @@ const TaskScreen = () => {
                   </View>
                 </View>
 
-                {/* Edit and Delete */}
                 <View style={styles.detailActions}>
                   <TouchableOpacity
                     style={styles.editIconButton}
@@ -496,9 +507,15 @@ const TaskScreen = () => {
           resetForm();
         }}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalContainer}>
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
               <Text style={styles.modalTitle}>
                 {editingTaskId !== null ? 'Edit Task' : 'Create New Task'}
               </Text>
@@ -576,7 +593,12 @@ const TaskScreen = () => {
                     styles.dateButton,
                     dueDateOption === 'Custom' && styles.selectedDateButton,
                   ]}
-                  onPress={() => setShowDatePicker(true)}
+                  onPress={() => {
+                    if (!dueDate) {
+                      setDueDate(getStartOfToday());
+                    }
+                    setShowDatePicker(prev => !prev);
+                  }}
                   activeOpacity={0.8}
                 >
                   <Text
@@ -599,6 +621,7 @@ const TaskScreen = () => {
                   onPress={() => {
                     setDueDate(null);
                     setDueDateOption(null);
+                    setShowDatePicker(false);
                   }}
                 >
                   <Text style={styles.clearDateText}>Clear due date</Text>
@@ -606,23 +629,29 @@ const TaskScreen = () => {
               )}
 
               {showDatePicker && (
-                <DateTimePicker
-                  value={dueDate || new Date()}
-                  mode="date"
-                  display="default"
-                  minimumDate={new Date()}
-                  onChange={(event, selectedDate) => {
-                    setShowDatePicker(false);
-
-                    if (event.type === 'set' && selectedDate) {
-                      const normalizedDate = new Date(selectedDate);
-                      normalizedDate.setHours(0, 0, 0, 0);
-
-                      setDueDate(normalizedDate);
-                      setDueDateOption('Custom');
-                    }
-                  }}
-                />
+                <View style={styles.datePickerWrapper}>
+                  <DateTimePicker
+                    value={dueDate || getStartOfToday()}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    minimumDate={getStartOfToday()}
+                    onChange={handleDateChange}
+                  />
+                  {Platform.OS === 'ios' && (
+                    <TouchableOpacity
+                      style={styles.doneDateButton}
+                      onPress={() => {
+                        if (!dueDate) {
+                          setDueDate(getStartOfToday());
+                        }
+                        setDueDateOption('Custom');
+                        setShowDatePicker(false);
+                      }}
+                    >
+                      <Text style={styles.doneDateText}>Done</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               )}
 
               {/* Progress toggle */}
@@ -632,7 +661,6 @@ const TaskScreen = () => {
                   if (hasProgress) {
                     setProgress(0);
                   }
-
                   setHasProgress(previous => !previous);
                 }}
               >
@@ -654,7 +682,6 @@ const TaskScreen = () => {
                 <View style={styles.modalProgressContainer}>
                   <View style={styles.progressHeader}>
                     <Text style={styles.detailLabel}>Initial Progress</Text>
-
                     <Text
                       style={[
                         styles.progressValue,
@@ -709,7 +736,7 @@ const TaskScreen = () => {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -717,7 +744,6 @@ const TaskScreen = () => {
 
 export default TaskScreen;
 
-// STYLES
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -751,6 +777,7 @@ const styles = StyleSheet.create({
 
   activeFilterButton: {
     backgroundColor: '#03791C',
+    borderColor: '#03791C',
   },
 
   filterText: {
@@ -788,6 +815,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginBottom: 12,
     elevation: 2,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
   },
 
   taskTopRow: {
@@ -882,6 +913,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderRadius: 10,
     elevation: 5,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
     gap: 9,
   },
 
@@ -1101,6 +1136,26 @@ const styles = StyleSheet.create({
   clearDateText: {
     color: '#DC2626',
     fontSize: 12,
+    fontWeight: '600',
+  },
+
+  datePickerWrapper: {
+    marginTop: 10,
+    alignItems: 'center',
+  },
+
+  doneDateButton: {
+    alignSelf: 'flex-end',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: '#2563EB',
+    marginTop: 6,
+  },
+
+  doneDateText: {
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '600',
   },
 
