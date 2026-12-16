@@ -96,7 +96,10 @@ const AuthScreen = () => {
         setIsLogin(true);
       }
     } catch (error: any) {
-      console.log('FIREBASE AUTH ERROR:', error?.code, error?.message);
+      console.log(
+        'FULL FIREBASE ERROR:',
+        JSON.stringify(error, Object.getOwnPropertyNames(error), 2),
+      );
 
       setErrorMessage(
         getFirebaseAuthErrorMessage(
