@@ -1,4 +1,9 @@
 {
   "name": "MyTracker",
-  "displayName": "MyTracker"
+  "displayName": "MyTracker",
+  "extra": {
+    "eas": {
+      "projectId": "37f1a58f-15fa-4d25-8d42-405c908b761e"
+    }
+  }
 }
